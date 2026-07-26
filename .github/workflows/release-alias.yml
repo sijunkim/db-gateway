@@ -1,0 +1,47 @@
+name: Release alias
+
+# db-gateway-mcp is a thin wrapper that depends on db-gateway ^1.0.0, so it
+# picks up every 1.x release without being republished. It only needs a new
+# release on a major bump — hence manual dispatch rather than a tag trigger.
+#
+# To release: bump the version in alias/package.json, commit, then run this
+# workflow from the Actions tab (or `gh workflow run release-alias.yml`).
+on:
+  workflow_dispatch:
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Required for OIDC — no NPM_TOKEN involved
+
+    defaults:
+      run:
+        working-directory: alias
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: 'https://registry.npmjs.org'
+
+      # Trusted publishing needs npm 11.5.1+; Node 22 bundles an older npm
+      - name: Upgrade npm
+        run: npm install -g npm@latest
+
+      # Fails loudly if the version is already on the registry, before publish
+      - name: Check the version is new
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if npm view "db-gateway-mcp@$VERSION" version >/dev/null 2>&1; then
+            echo "db-gateway-mcp@$VERSION is already published — bump alias/package.json first" >&2
+            exit 1
+          fi
+          echo "Publishing db-gateway-mcp@$VERSION"
+
+      # No npm ci: the published files are index.js and README.md only, so
+      # nothing needs installing to build the tarball.
+      - run: npm publish
