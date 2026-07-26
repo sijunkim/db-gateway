@@ -1,0 +1,44 @@
+{
+  "name": "db-gateway-mcp",
+  "version": "1.0.0",
+  "description": "Alias for db-gateway — an MCP server giving AI agents direct access to 8 databases. Installs and runs db-gateway.",
+  "main": "index.js",
+  "bin": {
+    "db-gateway-mcp": "index.js"
+  },
+  "files": [
+    "index.js",
+    "README.md"
+  ],
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude",
+    "ai-agent",
+    "database",
+    "mysql",
+    "postgresql",
+    "redshift",
+    "mongodb",
+    "redis",
+    "dynamodb",
+    "elasticsearch",
+    "kafka"
+  ],
+  "author": "sijunkim",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sijunkim/db-gateway.git"
+  },
+  "bugs": {
+    "url": "https://github.com/sijunkim/db-gateway/issues"
+  },
+  "homepage": "https://github.com/sijunkim/db-gateway#readme",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "db-gateway": "^1.0.0"
+  }
+}
