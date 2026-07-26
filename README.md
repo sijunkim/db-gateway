@@ -57,10 +57,9 @@ One string per engine. Semicolons separate multiple instances.
 | `ELASTICSEARCH` | `elasticsearch://<user>:<password>@<host>:<port>?alias=name`, or `http(s)://<host>:<port>?alias=name` |
 | `KAFKA` | `kafka://<user>:<password>@<broker>:<port>,<broker2>:<port>?alias=name&mechanism=plain` |
 
-> [!IMPORTANT]
-> `alias` is required — it is how tools address a specific instance. Omit it and that engine fails to connect.
+> **`alias` is required.** It is how tools address a specific instance — omit it and that engine fails to connect.
 
-Register dev and prod side by side, and the agent picks one with an `alias` argument. `default=true` marks the one used when no alias is given:
+**Several instances of the same engine** — separate their connection strings with a semicolon. The agent picks one by passing an `alias` argument to any tool; `default=true` marks the one used when no alias is given:
 
 ```env
 MYSQL="mysql://<user>:<password>@<dev-host>:3306/<db>?alias=dev&default=true;mysql://<user>:<password>@<prod-host>:3306/<db>?alias=prod"
