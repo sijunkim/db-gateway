@@ -17,11 +17,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # No `cache:` input — dependency caching is off by default, and release
+      # builds should always resolve from the registry.
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           registry-url: 'https://registry.npmjs.org'
-          package-manager-cache: false # Never cache in release builds
 
       # Trusted publishing needs npm 11.5.1+; Node 22 bundles an older npm
       - name: Upgrade npm
