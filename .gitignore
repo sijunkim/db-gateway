@@ -26,5 +26,7 @@ npm-debug.log*
 
 # Claude
 .claude
+CLAUDE.md
+
 # Local credentials / scratch
 temp.txt
