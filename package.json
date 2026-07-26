@@ -1,26 +1,72 @@
 {
   "name": "db-gateway",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "MCP server that lets AI agents query and operate 8 databases (MySQL, PostgreSQL, Redshift, MongoDB, Redis, DynamoDB, Elasticsearch, Kafka) with 145+ tools",
+  "main": "dist/index.js",
+  "bin": {
+    "db-gateway": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    ".env.example"
+  ],
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "start": "ts-node src/index.ts",
-    "build": "tsc"
+    "start:stdio": "ts-node src/index.ts",
+    "start:sse": "TRANSPORT=sse ts-node src/index.ts",
+    "build": "tsc",
+    "prepublishOnly": "npm run build"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude",
+    "ai-agent",
+    "database",
+    "mysql",
+    "postgresql",
+    "redshift",
+    "mongodb",
+    "redis",
+    "dynamodb",
+    "elasticsearch",
+    "kafka"
+  ],
+  "author": "sijunkim",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sijunkim/db-gateway.git"
+  },
+  "bugs": {
+    "url": "https://github.com/sijunkim/db-gateway/issues"
+  },
+  "homepage": "https://github.com/sijunkim/db-gateway#readme",
+  "engines": {
+    "node": ">=18"
+  },
   "type": "commonjs",
   "devDependencies": {
+    "@types/express": "^5.0.3",
     "@types/node": "^24.3.3",
+    "@types/pg": "^8.15.6",
+    "ts-node": "^10.9.2",
     "typescript": "^5.9.2"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.940.0",
+    "@aws-sdk/util-dynamodb": "^3.940.0",
     "@modelcontextprotocol/sdk": "^1.18.0",
+    "@opensearch-project/opensearch": "^3.5.1",
+    "dotenv": "^17.2.3",
+    "express": "^5.1.0",
+    "kafkajs": "^2.2.4",
     "mongodb": "^6.19.0",
     "mysql2": "^3.14.5",
-    "redis": "^5.8.2",
-    "ts-node": "^10.9.2"
+    "pg": "^8.16.3",
+    "redis": "^5.8.2"
   }
 }
