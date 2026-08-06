@@ -3,9 +3,14 @@ name: Release
 # Publishing is triggered by a version tag, not by pushes to main.
 # npm versions are immutable, so releasing has to be a deliberate act:
 #   npm version patch && git push --follow-tags
+#
+# workflow_dispatch is the recovery path. If npm publishes but the MCP Registry
+# step fails, re-run from the Actions tab rather than burning another version —
+# the npm step skips a version that is already on the registry.
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 jobs:
   publish:
@@ -28,7 +33,9 @@ jobs:
       - name: Upgrade npm
         run: npm install -g npm@latest
 
+      # Skipped on workflow_dispatch, where GITHUB_REF_NAME is a branch.
       - name: Verify tag matches package.json version
+        if: github.event_name == 'push'
         run: |
           TAG="${GITHUB_REF_NAME#v}"
           PKG="$(node -p "require('./package.json').version")"
@@ -38,10 +45,62 @@ jobs:
           fi
           echo "Releasing version $PKG"
 
+      # server.json carries the version twice — once for the registry entry and
+      # once for the npm package it points at — and the registry rejects a
+      # mismatch. The `version` npm hook keeps all three in step; this guard
+      # catches a hand-edit that bypassed it.
+      - name: Verify server.json matches package.json version
+        run: |
+          PKG="$(node -p "require('./package.json').version")"
+          SERVER="$(node -p "require('./server.json').version")"
+          PACKAGES="$(node -p "require('./server.json').packages[0].version")"
+          if [ "$SERVER" != "$PKG" ] || [ "$PACKAGES" != "$PKG" ]; then
+            echo "server.json ($SERVER, packages[0] $PACKAGES) does not match package.json $PKG" >&2
+            echo "Release with 'npm version <patch|minor|major>' so the version hook syncs server.json" >&2
+            exit 1
+          fi
+
       - run: npm ci
 
       - run: npm run build
 
       # No NPM_TOKEN: OIDC exchanges the workflow identity for a short-lived
       # credential, and provenance is attached automatically.
-      - run: npm publish
+      - name: Publish to npm
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          if npm view "db-gateway@$VERSION" version >/dev/null 2>&1; then
+            echo "db-gateway@$VERSION is already published — skipping"
+          else
+            npm publish
+          fi
+
+      # The MCP Registry stores metadata only and validates it against the npm
+      # package, so the version has to be servable before publishing. Right
+      # after publish the registry can lag by a few seconds.
+      - name: Wait for npm to serve the version
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          for i in $(seq 1 30); do
+            if npm view "db-gateway@$VERSION" version >/dev/null 2>&1; then
+              echo "db-gateway@$VERSION is live on npm"
+              exit 0
+            fi
+            echo "waiting for db-gateway@$VERSION on npm ($i/30)"
+            sleep 10
+          done
+          echo "db-gateway@$VERSION did not appear on npm within 5 minutes" >&2
+          exit 1
+
+      # github-oidc reuses the same workflow identity as the npm publish above,
+      # so no token or secret is involved. It grants the io.github.sijunkim/*
+      # namespace, which is what server.json's name has to start with.
+      - name: Install mcp-publisher
+        run: |
+          curl -L "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_$(uname -s | tr '[:upper:]' '[:lower:]')_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz" | tar xz mcp-publisher
+
+      - name: Authenticate to MCP Registry
+        run: ./mcp-publisher login github-oidc
+
+      - name: Publish to MCP Registry
+        run: ./mcp-publisher publish
