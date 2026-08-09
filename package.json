@@ -1,6 +1,6 @@
 {
   "name": "db-gateway",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "mcpName": "io.github.sijunkim/db-gateway",
   "description": "MCP server that lets AI agents query and operate 8 databases (MySQL, PostgreSQL, Redshift, MongoDB, Redis, DynamoDB, Elasticsearch, Kafka) with 145+ tools",
   "main": "dist/index.js",
