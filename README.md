@@ -21,6 +21,22 @@ You: "Find users who signed up last month and never placed an order"
 | Redshift | 27 | Elasticsearch | 19 |
 | MongoDB | 14 | Kafka | 19 |
 
+## See It Work
+
+Every screenshot below is one real session against a development MySQL database holding 249 rows — unedited output, not mock data. The agent calls a single tool, `mysql_execute_query`, and never sees a host, port, or password: those stay in the client config, and the agent only ever names the `alias`.
+
+![Step 1 — READ: query the most recently added item](https://raw.githubusercontent.com/sijunkim/db-gateway/main/docs/images/step-1-read.png)
+
+![Step 2 — CREATE: insert a new item, and MySQL returns its insertId](https://raw.githubusercontent.com/sijunkim/db-gateway/main/docs/images/step-2-create.png)
+
+![Step 3 — UPDATE: move it to the freezer, matching exactly one row by primary key](https://raw.githubusercontent.com/sijunkim/db-gateway/main/docs/images/step-3-update.png)
+
+![Step 4 — DELETE: remove that row by primary key](https://raw.githubusercontent.com/sijunkim/db-gateway/main/docs/images/step-4-delete.png)
+
+![Step 5 — VERIFY: the table is back to its original 249 rows](https://raw.githubusercontent.com/sijunkim/db-gateway/main/docs/images/step-5-verify.png)
+
+Point the same server at production with `READ_ONLY=true` and steps 2 through 4 simply do not exist — the write tools are never registered, so the agent cannot see them to call them.
+
 ## Quick Start
 
 Requires Node.js 18+. Register it with your MCP client — no install step:
