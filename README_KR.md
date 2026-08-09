@@ -1,5 +1,10 @@
 # DB Gateway MCP Server
 
+[![npm](https://img.shields.io/npm/v/db-gateway)](https://www.npmjs.com/package/db-gateway)
+[![MCP Registry](https://img.shields.io/badge/MCP%20Registry-listed-6E56CF)](https://registry.modelcontextprotocol.io/?search=db-gateway)
+[![8 databases](https://img.shields.io/badge/8%20databases-145%2B%20tools-0A7EA4)](docs/TOOLS.md)
+[![license](https://img.shields.io/npm/l/db-gateway)](LICENSE)
+
 [English](README.md) | 한국어
 
 AI 에이전트가 데이터베이스에 직접 접근하게 해주는 MCP 서버입니다. 8종 엔진, 145개 이상의 도구를 제공합니다.
@@ -14,12 +19,20 @@ AI 에이전트가 데이터베이스에 직접 접근하게 해주는 MCP 서�
   3. mysql_execute_query            → LEFT JOIN 실행
 ```
 
-| 엔진 | 도구 | 엔진 | 도구 |
-| :--- | ---: | :--- | ---: |
-| MySQL | 16 | Redis | 21 |
-| PostgreSQL | 16 | DynamoDB | 13 |
-| Redshift | 27 | Elasticsearch | 19 |
-| MongoDB | 14 | Kafka | 19 |
+## 왜 db-gateway 인가
+
+데이터베이스 MCP 서버는 대개 엔진 하나, 많아야 관계형 몇 종만 다룹니다. 앱은 MySQL, 분석은 Redshift, 캐시는 Redis, 이벤트는 Kafka 라면 설정 방식이 제각각인 서버를 네 개 등록해야 합니다.
+
+이건 서버 하나, 설정 블록 하나입니다:
+
+| | 엔진 | 도구 |
+| :--- | :--- | ---: |
+| **관계형** | MySQL, PostgreSQL, Redshift | 59 |
+| **NoSQL** | MongoDB, Redis, DynamoDB | 48 |
+| **검색** | Elasticsearch | 19 |
+| **스트리밍** | Kafka | 19 |
+
+`DBS` 에 적은 엔진만 활성화되므로, MySQL 만 쓰면 도구 목록도 MySQL 것만 남습니다.
 
 ## 실제로 돌려본 화면
 

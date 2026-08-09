@@ -1,5 +1,10 @@
 # DB Gateway MCP Server
 
+[![npm](https://img.shields.io/npm/v/db-gateway)](https://www.npmjs.com/package/db-gateway)
+[![MCP Registry](https://img.shields.io/badge/MCP%20Registry-listed-6E56CF)](https://registry.modelcontextprotocol.io/?search=db-gateway)
+[![8 databases](https://img.shields.io/badge/8%20databases-145%2B%20tools-0A7EA4)](https://github.com/sijunkim/db-gateway/blob/main/docs/TOOLS.md)
+[![license](https://img.shields.io/npm/l/db-gateway)](https://github.com/sijunkim/db-gateway/blob/main/LICENSE)
+
 English | [한국어](https://github.com/sijunkim/db-gateway/blob/main/README_KR.md)
 
 An MCP server that gives AI agents direct access to your databases — 145+ tools across 8 engines.
@@ -14,12 +19,20 @@ You: "Find users who signed up last month and never placed an order"
   3. mysql_execute_query            → runs the LEFT JOIN
 ```
 
-| Engine | Tools | Engine | Tools |
-| :--- | ---: | :--- | ---: |
-| MySQL | 16 | Redis | 21 |
-| PostgreSQL | 16 | DynamoDB | 13 |
-| Redshift | 27 | Elasticsearch | 19 |
-| MongoDB | 14 | Kafka | 19 |
+## Why db-gateway?
+
+Most database MCP servers cover one engine, or a handful of relational ones. If your stack is MySQL for the app, Redshift for analytics, Redis for cache, and Kafka for events, that means four servers with four different config styles.
+
+This is one server, one config block:
+
+| | Engines | Tools |
+| :--- | :--- | ---: |
+| **Relational** | MySQL, PostgreSQL, Redshift | 59 |
+| **NoSQL** | MongoDB, Redis, DynamoDB | 48 |
+| **Search** | Elasticsearch | 19 |
+| **Streaming** | Kafka | 19 |
+
+`DBS` decides which of them are enabled — only those tools get registered, so a MySQL-only setup stays a MySQL-only tool list.
 
 ## See It Work
 
