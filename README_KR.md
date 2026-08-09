@@ -21,6 +21,22 @@ AI 에이전트가 데이터베이스에 직접 접근하게 해주는 MCP 서�
 | Redshift | 27 | Elasticsearch | 19 |
 | MongoDB | 14 | Kafka | 19 |
 
+## 실제로 돌려본 화면
+
+아래는 249행이 들어 있는 개발용 MySQL에 실제로 붙어서 진행한 한 세션입니다. 손대지 않은 출력이며 꾸며낸 데이터가 아닙니다. 에이전트가 호출하는 도구는 `mysql_execute_query` 하나뿐이고, 호스트·포트·비밀번호는 보지 못합니다. 그 값들은 클라이언트 설정에 남아 있고 에이전트는 `alias`만 부릅니다.
+
+![Step 1 — READ: 가장 최근에 추가된 항목 조회](docs/images/step-1-read.png)
+
+![Step 2 — CREATE: 새 항목을 추가하면 MySQL이 insertId를 돌려줌](docs/images/step-2-create.png)
+
+![Step 3 — UPDATE: 그 기본키만 지목해 냉동으로 옮김, 정확히 한 행만 변경](docs/images/step-3-update.png)
+
+![Step 4 — DELETE: 같은 기본키로 해당 행 삭제](docs/images/step-4-delete.png)
+
+![Step 5 — VERIFY: 원래의 249행으로 복귀](docs/images/step-5-verify.png)
+
+같은 서버를 `READ_ONLY=true`로 운영 DB에 붙이면 2~4단계는 **아예 존재하지 않습니다.** 쓰기 도구가 등록조차 되지 않으므로 에이전트는 그 도구를 볼 수도, 부를 수도 없습니다.
+
 ## 시작하기
 
 Node.js 18 이상이 필요합니다. 설치 없이 MCP 클라이언트에 등록하면 됩니다:
@@ -60,7 +76,7 @@ Node.js 18 이상이 필요합니다. 설치 없이 MCP 클라이언트에 등�
 > [!IMPORTANT]
 > `alias`는 필수입니다. 도구가 특정 인스턴스를 지목하는 이름이라, 빠뜨리면 해당 엔진 연결이 실패합니다.
 
-dev와 prod를 함께 등록해두면 에이전트가 `alias` 인자로 골라 씁니다. alias를 지정하지 않았을 때 쓸 연결은 `default=true`로 표시합니다:
+**같은 엔진을 여러 개** 쓸 때는 커넥션 스트링을 세미콜론으로 이어 붙입니다. 에이전트는 아무 도구에나 `alias` 인자를 넘겨 하나를 고르고, alias를 지정하지 않았을 때 쓸 연결은 `default=true`로 표시합니다:
 
 ```env
 MYSQL="mysql://<user>:<password>@<dev-host>:3306/<db>?alias=dev&default=true;mysql://<user>:<password>@<prod-host>:3306/<db>?alias=prod"
