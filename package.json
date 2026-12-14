@@ -14,7 +14,7 @@
     ".env.example"
   ],
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node -r ts-node/register --test test/*.test.ts",
     "start": "ts-node src/index.ts",
     "start:stdio": "ts-node src/index.ts",
     "start:sse": "TRANSPORT=sse ts-node src/index.ts",

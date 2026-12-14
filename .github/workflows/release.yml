@@ -64,6 +64,10 @@ jobs:
 
       - run: npm run build
 
+      # Includes the read-only guard's regression cases; a release must not ship a
+      # guard that lets writes through.
+      - run: npm test
+
       # No NPM_TOKEN: OIDC exchanges the workflow identity for a short-lived
       # credential, and provenance is attached automatically.
       - name: Publish to npm
