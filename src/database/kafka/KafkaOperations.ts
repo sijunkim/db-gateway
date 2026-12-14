@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { Kafka, Admin, Consumer, Producer, type SASLOptions, type KafkaConfig } from 'kafkajs';
 import { Database } from '../Database';
 import {
@@ -504,7 +505,13 @@ export class KafkaOperations implements Database, KafkaSpecificOperations {
   private async createTemporaryConsumer(alias?: string, groupId?: string): Promise<Consumer> {
     const { kafka } = await this.ensureConnected(alias);
     const consumer = kafka.consumer({
-      groupId: groupId || `db-gateway-temp-${Date.now()}`,
+      // A timestamp alone collides when two reads start in the same millisecond, and
+      // the two consumers then split the partitions and each miss messages.
+      groupId: groupId || `db-gateway-temp-${randomUUID()}`,
+      // kafkajs defaults this to true for consumers. Reading a misspelled topic would
+      // then create it on brokers with auto.create.topics.enable — a write from a read
+      // tool, including in read-only mode.
+      allowAutoTopicCreation: false,
     });
     await consumer.connect();
     return consumer;
