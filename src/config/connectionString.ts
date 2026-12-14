@@ -375,9 +375,12 @@ function parseQueryParams(queryString: string): Record<string, string> {
 
   const pairs = queryString.split('&');
   for (const pair of pairs) {
-    const [key, value] = pair.split('=');
+    // Split on the first '=' only: a base64-style password such as `abc==` was cut to `abc`.
+    const eq = pair.indexOf('=');
+    const key = eq === -1 ? pair : pair.slice(0, eq);
+    const value = eq === -1 ? '' : pair.slice(eq + 1);
     if (key) {
-      params[decodeURIComponent(key)] = decodeURIComponent(value || '');
+      params[decodeURIComponent(key)] = decodeURIComponent(value);
     }
   }
   return params;
@@ -445,16 +448,18 @@ export function parseMySqlConnectionString(
     throw new Error("MySQL connection string must include 'alias' parameter");
   }
 
-  // Support JDBC-style user/password in query parameters (URL userinfo takes precedence)
-  const user = url.username || params.user || 'root';
-  const password = url.password || params.password || '';
+  // Support JDBC-style user/password in query parameters (URL userinfo takes precedence).
+  // URL userinfo is percent-encoded; query parameters were already decoded by
+  // parseQueryParams, so decoding them again turned `%25` into an URIError.
+  const user = url.username ? decodeURIComponent(url.username) : params.user || 'root';
+  const password = url.password ? decodeURIComponent(url.password) : params.password || '';
 
   return {
     alias,
     host: url.hostname || 'localhost',
     port: parseInt(url.port || '3306', 10),
-    user: decodeURIComponent(user),
-    password: decodeURIComponent(password),
+    user,
+    password,
     database: url.pathname.slice(1) || 'test',
     connectionLimit: params.connectionLimit
       ? parseInt(params.connectionLimit, 10)
@@ -606,15 +611,17 @@ export function parseRedisConnectionString(
 
   // Support JDBC-style credentials in query parameters (URL userinfo takes precedence).
   // URL.username/password are returned percent-encoded by the URL parser, so decode once here.
-  const username = url.username || params.username || '';
-  const password = url.password || params.password || '';
+  // Query parameters are already decoded by parseQueryParams; decoding them again
+  // turned `%25` into an URIError or `%2541` into `A`.
+  const username = (url.username ? decodeURIComponent(url.username) : params.username) || '';
+  const password = (url.password ? decodeURIComponent(url.password) : params.password) || '';
 
   return {
     alias,
     host: url.hostname || 'localhost',
     port: parseInt(url.port || '6379', 10),
-    username: decodeURIComponent(username) || undefined,
-    password: decodeURIComponent(password) || undefined,
+    username: username || undefined,
+    password: password || undefined,
     tls: params.tls === 'true' ? true : undefined,
     database: parseInt(url.pathname.slice(1) || '0', 10),
     idleTimeout: params.idleTimeout ? parseInt(params.idleTimeout, 10) : 300000,
@@ -813,7 +820,9 @@ export function parseKafkaConnectionString(
   // Extract credentials if present (user:pass@)
   let username = '';
   let password = '';
-  const atIndex = remaining.indexOf('@');
+  // The last '@': brokers never contain one, but a password may, and splitting on the
+  // first put the rest of the password into the broker list (and list_connections).
+  const atIndex = remaining.lastIndexOf('@');
   if (atIndex !== -1) {
     const credPart = remaining.slice(0, atIndex);
     remaining = remaining.slice(atIndex + 1);
