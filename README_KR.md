@@ -81,7 +81,7 @@ Node.js 18 이상이 필요합니다. 설치 없이 MCP 클라이언트에 등�
 | `MYSQL` | `mysql://<user>:<password>@<host>:<port>/<db>?alias=name` |
 | `POSTGRESQL` | `postgresql://<user>:<password>@<host>:<port>/<db>?alias=name&ssl=true` |
 | `REDIS` | `redis://:<password>@<host>:<port>/<db-index>?alias=name` |
-| `MONGODB` | `mongodb://<user>:<password>@<host>:<port>/<db>?alias=name` |
+| `MONGODB_URI` | `mongodb://<user>:<password>@<host>:<port>/<db>` — 표준 MongoDB URI, `alias` 없음 |
 | `REDSHIFT` | `redshift://<user>:<password>@<host>:<port>/<db>?alias=name&ssl=true` |
 | `ELASTICSEARCH` | `elasticsearch://<user>:<password>@<host>:<port>?alias=name` 또는 `http(s)://<host>:<port>?alias=name` |
 | `KAFKA` | `kafka://<user>:<password>@<broker>:<port>,<broker2>:<port>?alias=name&mechanism=plain` |
@@ -95,7 +95,7 @@ Node.js 18 이상이 필요합니다. 설치 없이 MCP 클라이언트에 등�
 MYSQL="mysql://<user>:<password>@<dev-host>:3306/<db>?alias=dev&default=true;mysql://<user>:<password>@<prod-host>:3306/<db>?alias=prod"
 ```
 
-DynamoDB만 예외로 `DYNAMODB_REGION`, `DYNAMODB_ACCESS_KEY_ID`, `DYNAMODB_SECRET_ACCESS_KEY`를 사용합니다. 전체 옵션은 [`.env.example`](.env.example)에 있습니다.
+MongoDB와 DynamoDB는 예외입니다. MongoDB는 `MONGODB_URI` 하나로 단일 연결을 쓰며, URI에 `alias` 옵션을 넣으면 드라이버가 거부합니다. DynamoDB는 `DYNAMODB_REGION`, `DYNAMODB_ACCESS_KEY_ID`, `DYNAMODB_SECRET_ACCESS_KEY`를 사용합니다. 전체 옵션은 [`.env.example`](.env.example)에 있습니다.
 
 ## 읽기 전용 모드
 

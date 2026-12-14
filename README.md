@@ -81,7 +81,7 @@ One string per engine. Semicolons separate multiple instances.
 | `MYSQL` | `mysql://<user>:<password>@<host>:<port>/<db>?alias=name` |
 | `POSTGRESQL` | `postgresql://<user>:<password>@<host>:<port>/<db>?alias=name&ssl=true` |
 | `REDIS` | `redis://:<password>@<host>:<port>/<db-index>?alias=name` |
-| `MONGODB` | `mongodb://<user>:<password>@<host>:<port>/<db>?alias=name` |
+| `MONGODB_URI` | `mongodb://<user>:<password>@<host>:<port>/<db>` — a standard MongoDB URI, no `alias` |
 | `REDSHIFT` | `redshift://<user>:<password>@<host>:<port>/<db>?alias=name&ssl=true` |
 | `ELASTICSEARCH` | `elasticsearch://<user>:<password>@<host>:<port>?alias=name`, or `http(s)://<host>:<port>?alias=name` |
 | `KAFKA` | `kafka://<user>:<password>@<broker>:<port>,<broker2>:<port>?alias=name&mechanism=plain` |
@@ -94,7 +94,7 @@ One string per engine. Semicolons separate multiple instances.
 MYSQL="mysql://<user>:<password>@<dev-host>:3306/<db>?alias=dev&default=true;mysql://<user>:<password>@<prod-host>:3306/<db>?alias=prod"
 ```
 
-DynamoDB is the exception — it takes `DYNAMODB_REGION`, `DYNAMODB_ACCESS_KEY_ID`, and `DYNAMODB_SECRET_ACCESS_KEY` instead. See [`.env.example`](https://github.com/sijunkim/db-gateway/blob/main/.env.example) for every option.
+MongoDB and DynamoDB are the exceptions. MongoDB holds a single connection from `MONGODB_URI`; an `alias` option in that URI makes the driver reject it. DynamoDB takes `DYNAMODB_REGION`, `DYNAMODB_ACCESS_KEY_ID`, and `DYNAMODB_SECRET_ACCESS_KEY` instead. See [`.env.example`](https://github.com/sijunkim/db-gateway/blob/main/.env.example) for every option.
 
 ## Read-Only Mode
 
