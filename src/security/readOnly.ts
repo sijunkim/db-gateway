@@ -174,13 +174,44 @@ export const CONDITIONAL_SQL_TOOLS: ReadonlyMap<string, ConditionalSqlTool> = ne
   ['redshift_execute_query', { dialect: 'postgres', explain: false }],
 ]);
 
+/** `READ_ONLY` values that turn read-only mode on or off, compared case-insensitively after trimming. */
+const READ_ONLY_ON: ReadonlySet<string> = new Set(['true', '1', 'yes', 'on']);
+const READ_ONLY_OFF: ReadonlySet<string> = new Set(['', 'false', '0', 'no', 'off']);
+
+/** Values already warned about, so an unrecognized setting is reported once rather than per call. */
+const warnedReadOnlyValues = new Set<string>();
+
 /**
  * Whether read-only mode is enabled via the `READ_ONLY` environment variable.
  *
- * @returns True if `READ_ONLY` equals the string `'true'`
+ * @returns True for `true`/`1`/`yes`/`on` (any case, surrounding whitespace ignored)
+ *   and for any value it does not recognize; false when unset or `false`/`0`/`no`/`off`
+ *
+ * @remarks
+ * This used to require the exact string `'true'`, so `READ_ONLY=TRUE` or `READ_ONLY=1`
+ * on a production gateway silently left every write tool enabled. An unrecognized
+ * value now fails closed — read-only, with a warning on stderr — because someone who
+ * set the variable at all most likely meant to protect the connection.
  */
 export function isReadOnly(): boolean {
-  return process.env.READ_ONLY === 'true';
+  const raw = process.env.READ_ONLY;
+  if (raw === undefined) {
+    return false;
+  }
+  const value = raw.trim().toLowerCase();
+  if (READ_ONLY_ON.has(value)) {
+    return true;
+  }
+  if (READ_ONLY_OFF.has(value)) {
+    return false;
+  }
+  if (!warnedReadOnlyValues.has(raw)) {
+    warnedReadOnlyValues.add(raw);
+    console.error(
+      `[db-gateway] Unrecognized READ_ONLY value '${raw}' — treating as read-only. Use true or false.`,
+    );
+  }
+  return true;
 }
 
 /**
