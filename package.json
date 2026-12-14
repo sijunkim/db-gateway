@@ -2,7 +2,7 @@
   "name": "db-gateway",
   "version": "1.0.6",
   "mcpName": "io.github.sijunkim/db-gateway",
-  "description": "MCP server that lets AI agents query and operate 8 databases (MySQL, PostgreSQL, Redshift, MongoDB, Redis, DynamoDB, Elasticsearch, Kafka) with 145+ tools",
+  "description": "MCP server that lets AI agents query and operate 8 databases (MySQL, PostgreSQL, Redshift, MongoDB, Redis, DynamoDB, Elasticsearch, Kafka) with 170+ tools",
   "main": "dist/index.js",
   "bin": {
     "db-gateway": "dist/index.js"
@@ -19,6 +19,8 @@
     "start:stdio": "ts-node src/index.ts",
     "start:sse": "TRANSPORT=sse ts-node src/index.ts",
     "build": "tsc",
+    "docs:tools": "ts-node scripts/generate-tools-doc.ts",
+    "docs:tools:check": "ts-node scripts/generate-tools-doc.ts --check",
     "prepublishOnly": "npm run build",
     "version": "node scripts/sync-server-version.js && git add server.json"
   },

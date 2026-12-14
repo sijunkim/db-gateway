@@ -2,12 +2,12 @@
 
 [![npm](https://img.shields.io/npm/v/db-gateway)](https://www.npmjs.com/package/db-gateway)
 [![MCP Registry](https://img.shields.io/badge/MCP%20Registry-listed-6E56CF)](https://registry.modelcontextprotocol.io/?search=db-gateway)
-[![8 databases](https://img.shields.io/badge/8%20databases-145%2B%20tools-0A7EA4)](https://github.com/sijunkim/db-gateway/blob/main/docs/TOOLS.md)
+[![8 databases](https://img.shields.io/badge/8%20databases-170%2B%20tools-0A7EA4)](https://github.com/sijunkim/db-gateway/blob/main/docs/TOOLS.md)
 [![license](https://img.shields.io/npm/l/db-gateway)](https://github.com/sijunkim/db-gateway/blob/main/LICENSE)
 
 English | [한국어](https://github.com/sijunkim/db-gateway/blob/main/README_KR.md)
 
-An MCP server that gives AI agents direct access to your databases — 145+ tools across 8 engines.
+An MCP server that gives AI agents direct access to your databases — 170+ tools across 8 engines.
 
 The point is that the agent reads your schema itself instead of you pasting DDL into a prompt:
 
@@ -27,10 +27,10 @@ This is one server, one config block:
 
 | | Engines | Tools |
 | :--- | :--- | ---: |
-| **Relational** | MySQL, PostgreSQL, Redshift | 59 |
-| **NoSQL** | MongoDB, Redis, DynamoDB | 48 |
-| **Search** | Elasticsearch | 19 |
-| **Streaming** | Kafka | 19 |
+| **Relational** | MySQL, PostgreSQL, Redshift | 67 |
+| **NoSQL** | MongoDB, Redis, DynamoDB | 63 |
+| **Search** | Elasticsearch | 21 |
+| **Streaming** | Kafka | 21 |
 
 `DBS` decides which of them are enabled — only those tools get registered, so a MySQL-only setup stays a MySQL-only tool list.
 
@@ -119,7 +119,7 @@ Register production as a second MCP server with this flag on. The agent then can
 
 ## Documentation
 
-- **[Tool Reference](https://github.com/sijunkim/db-gateway/blob/main/docs/TOOLS.md)** — all 145+ tools, by engine
+- **[Tool Reference](https://github.com/sijunkim/db-gateway/blob/main/docs/TOOLS.md)** — all 170+ tools, by engine
 - **[Connection Management](https://github.com/sijunkim/db-gateway/blob/main/docs/CONNECTIONS.md)** — pooling, health checks, and why `connectionLimit` multiplies per session
 - **[Deployment](https://github.com/sijunkim/db-gateway/blob/main/docs/DEPLOYMENT.md)** — SSE mode, Nginx, PM2, sharing one gateway across a team
 

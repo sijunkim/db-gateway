@@ -2,12 +2,12 @@
 
 [![npm](https://img.shields.io/npm/v/db-gateway)](https://www.npmjs.com/package/db-gateway)
 [![MCP Registry](https://img.shields.io/badge/MCP%20Registry-listed-6E56CF)](https://registry.modelcontextprotocol.io/?search=db-gateway)
-[![8 databases](https://img.shields.io/badge/8%20databases-145%2B%20tools-0A7EA4)](docs/TOOLS.md)
+[![8 databases](https://img.shields.io/badge/8%20databases-170%2B%20tools-0A7EA4)](docs/TOOLS.md)
 [![license](https://img.shields.io/npm/l/db-gateway)](LICENSE)
 
 [English](README.md) | 한국어
 
-AI 에이전트가 데이터베이스에 직접 접근하게 해주는 MCP 서버입니다. 8종 엔진, 145개 이상의 도구를 제공합니다.
+AI 에이전트가 데이터베이스에 직접 접근하게 해주는 MCP 서버입니다. 8종 엔진, 170개 이상의 도구를 제공합니다.
 
 핵심은 DDL을 프롬프트에 붙여넣는 대신 **에이전트가 스키마를 직접 읽는다**는 점입니다:
 
@@ -27,10 +27,10 @@ AI 에이전트가 데이터베이스에 직접 접근하게 해주는 MCP 서�
 
 | | 엔진 | 도구 |
 | :--- | :--- | ---: |
-| **관계형** | MySQL, PostgreSQL, Redshift | 59 |
-| **NoSQL** | MongoDB, Redis, DynamoDB | 48 |
-| **검색** | Elasticsearch | 19 |
-| **스트리밍** | Kafka | 19 |
+| **관계형** | MySQL, PostgreSQL, Redshift | 67 |
+| **NoSQL** | MongoDB, Redis, DynamoDB | 63 |
+| **검색** | Elasticsearch | 21 |
+| **스트리밍** | Kafka | 21 |
 
 `DBS` 에 적은 엔진만 활성화되므로, MySQL 만 쓰면 도구 목록도 MySQL 것만 남습니다.
 
@@ -121,7 +121,7 @@ MongoDB 읽기 도구는 `$out`·`$merge`·`$where`·`$function`·`$accumulator`
 
 ## 문서
 
-- **[Tool Reference](docs/TOOLS.md)** — 145개 도구 전체 목록 (엔진별)
+- **[Tool Reference](docs/TOOLS.md)** — 170개 도구 전체 목록 (엔진별)
 - **[Connection Management](docs/CONNECTIONS.md)** — 커넥션 풀·health check, `connectionLimit`이 세션 수만큼 곱해지는 이유
 - **[Deployment](docs/DEPLOYMENT.md)** — SSE 모드, Nginx, PM2, 팀 공유 구성
 
