@@ -50,6 +50,9 @@ TRANSPORT=sse db-gateway
 }
 ```
 
+> [!WARNING]
+> The SSE server has no authentication and listens on every network interface (port `9091` by default). Anyone who can reach the port can call every tool with the gateway's database credentials. On a shared host, block the port with a firewall so only the reverse proxy can reach it, and put authentication in front of it (Nginx `auth_basic`, an IP allowlist, or a VPN). Expose production only with `READ_ONLY=true` and a read-only database account.
+
 ## Team Sharing: Remote Deployment
 
 Deploy DB Gateway to EC2 (or anywhere else) behind an Nginx reverse proxy, and teammates only need to register a URL.
