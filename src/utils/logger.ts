@@ -48,19 +48,48 @@ function isSqlKey(key: string): boolean {
   return key === 'query' || key.endsWith('_query') || key.endsWith('Query');
 }
 
+/** Argument names whose values are credentials and are never written to the log. */
+const SECRET_KEY = /pass(word)?|secret|token|credential|api_?key|private_?key/i;
+
+/**
+ * Credentials that appear inside SQL text: `IDENTIFIED BY '...'`, `PASSWORD '...'`,
+ * `ACCESS_KEY_ID '...'`, `SECRET_ACCESS_KEY '...'`, `SESSION_TOKEN '...'`,
+ * `CREDENTIALS '...'`.
+ */
+const SQL_SECRET = /\b(IDENTIFIED\s+(?:WITH\s+\S+\s+)?BY|PASSWORD|ACCESS_KEY_ID|SECRET_ACCESS_KEY|SESSION_TOKEN|CREDENTIALS)(\s*=?\s*)'(?:[^']|'')*'/gi;
+
+/**
+ * Masks credentials before tool arguments reach stderr.
+ *
+ * @param text - A SQL string
+ * @returns The string with quoted credentials replaced by `'***'`
+ *
+ * @remarks
+ * Tool arguments are logged in full, and in stdio mode stderr ends up in the MCP
+ * client's log file. `CREATE USER ... IDENTIFIED BY 'pw'` or a COPY with
+ * `CREDENTIALS '...'` would otherwise sit there in plain text.
+ */
+export function maskSqlSecrets(text: string): string {
+  return text.replace(SQL_SECRET, (_m, keyword: string, sep: string) => `${keyword}${sep}'***'`);
+}
+
 /**
  * Formats tool arguments for line-by-line display.
  * Query values are wrapped on SQL keywords to improve readability.
+ * Credential-named arguments and credentials inside SQL are masked.
  */
-function formatToolArgs(args: Record<string, unknown>): string {
+export function formatToolArgs(args: Record<string, unknown>): string {
   const entries = Object.entries(args);
   if (entries.length === 0) return '';
 
   const lines = entries.map(([key, value]) => {
-    const strValue = typeof value === 'string' ? value : JSON.stringify(value);
+    if (SECRET_KEY.test(key)) {
+      return `  ${key}: ***`;
+    }
+    const strValue = maskSqlSecrets(typeof value === 'string' ? value : JSON.stringify(value));
 
     if (isSqlKey(key) && typeof value === 'string') {
-      return `  ${key}:\n${formatSql(value)}`;
+      return `  ${key}:\n${formatSql(strValue)}`;
     }
     return `  ${key}: ${strValue}`;
   });
