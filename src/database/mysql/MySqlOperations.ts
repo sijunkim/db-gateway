@@ -265,6 +265,11 @@ export class MySqlOperations implements Database, RdbOperations {
       waitForConnections: true,
       queueLimit: 0,
       timezone: '+09:00',
+      // caching_sha2_password (the MySQL 8 default) over a non-TLS connection needs
+      // the server's RSA public key whenever the server's auth cache is cold — after
+      // a restart or FLUSH PRIVILEGES. mysql2 3.26 stopped fetching it by default, so
+      // those connections began to fail. This keeps the behavior of earlier releases.
+      allowPublicKeyRetrieval: true,
     };
 
     const pool = createPool(poolConfig);
