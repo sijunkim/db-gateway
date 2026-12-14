@@ -1,6 +1,6 @@
 # Build stage
 # Force linux/amd64 platform for AWS EC2 compatibility
-FROM --platform=linux/amd64 node:20-alpine AS builder
+FROM --platform=linux/amd64 node:22-alpine AS builder
 
 WORKDIR /app
 
@@ -18,7 +18,7 @@ COPY src ./src
 RUN npm run build
 
 # Production stage
-FROM --platform=linux/amd64 node:20-alpine AS production
+FROM --platform=linux/amd64 node:22-alpine AS production
 
 WORKDIR /app
 
@@ -31,9 +31,12 @@ RUN npm ci --omit=dev
 # Copy built files from builder stage
 COPY --from=builder /app/dist ./dist
 
-# Copy .env file (environment variables baked into image)
-# env.ts uses path.resolve(__dirname, '..', '.env') which resolves to /app/.env from /app/dist/
-COPY .env ./.env
+# No .env in the image: it holds connection strings with passwords, and anything
+# COPY'd stays in a layer for whoever can pull the image. Pass settings at run time:
+#   docker run --env-file .env -p 9091:9091 <image>
+
+# Drop root before running.
+USER node
 
 # Expose port
 EXPOSE 9091

@@ -29,4 +29,8 @@ coverage
 # Documentation
 README.md
 *.md
-!.env
+
+# Credentials — never part of the build context
+.env
+.env.*
+!.env.example
