@@ -99,7 +99,15 @@ DynamoDB만 예외로 `DYNAMODB_REGION`, `DYNAMODB_ACCESS_KEY_ID`, `DYNAMODB_SEC
 
 ## 읽기 전용 모드
 
-`READ_ONLY=true`를 주면 쓰기 도구가 목록에서 아예 사라지고, `*_execute_query`는 SELECT 계열만 통과시킵니다.
+`READ_ONLY=true`를 주면 쓰기 도구가 목록에서 아예 사라집니다. 자유 SQL 도구(`*_execute_query`, `*_explain_query`)는 남되 두 겹으로 막습니다.
+
+- 한 번에 `SELECT`·`SHOW`·`DESCRIBE`·`EXPLAIN` 한 문장만 통과합니다. `;`로 이은 여러 문장, `SELECT ... INTO`, `EXPLAIN ANALYZE`, MySQL `/*! */` 주석, 따옴표 문자열 안의 백슬래시는 거부합니다.
+- 문장은 읽기 전용 트랜잭션 안에서 실행되므로, 쓰기를 하는 함수를 불러도 실패합니다(MySQL·PostgreSQL에서 확인, Redshift는 미검증).
+
+MongoDB 읽기 도구는 `$out`·`$merge`·`$where`·`$function`·`$accumulator`를 거부합니다. `true`·`1`·`yes`·`on` 모두 이 모드를 켜고, 알아볼 수 없는 값도 경고와 함께 켭니다.
+
+> [!IMPORTANT]
+> 이것은 게이트웨이의 방어선이지 DB 권한이 아닙니다. 읽기 권한만 있는 DB 계정과 함께 쓰세요.
 
 운영 DB는 이 플래그를 켠 별도 MCP 서버로 등록하세요. 에이전트 입장에서는 쓰기 도구가 존재하지 않으므로 운영 데이터를 건드릴 수 없습니다.
 

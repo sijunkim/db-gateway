@@ -98,9 +98,16 @@ DynamoDB is the exception — it takes `DYNAMODB_REGION`, `DYNAMODB_ACCESS_KEY_I
 
 ## Read-Only Mode
 
-`READ_ONLY=true` hides write tools from the tool list entirely and restricts `*_execute_query` to SELECT-style statements.
+`READ_ONLY=true` hides write tools from the tool list entirely. The free-form SQL tools (`*_execute_query`, `*_explain_query`) stay, with two layers on top:
+
+- Each call must be a single `SELECT`, `SHOW`, `DESCRIBE` or `EXPLAIN` statement — no `;`-chained statements, no `SELECT ... INTO`, no `EXPLAIN ANALYZE`, no MySQL `/*! */` comments, and no backslashes inside quoted strings.
+- The statement runs inside a read-only transaction, so a function that writes fails too (verified on MySQL and PostgreSQL; Redshift has not been tested).
+
+MongoDB read tools refuse `$out`, `$merge`, `$where`, `$function` and `$accumulator`. `true`, `1`, `yes` and `on` all enable the mode; an unrecognized value enables it as well, with a warning.
 
 Register production as a second MCP server with this flag on. The agent then cannot modify production data — the write tools do not exist as far as it can see.
+
+> **This is a guard in the gateway, not a database permission.** Pair it with a database account that can only read.
 
 ```json
 "db-gateway-prod": {
