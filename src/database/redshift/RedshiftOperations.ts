@@ -1,4 +1,6 @@
 import { Pool, PoolConfig } from 'pg';
+import { isReadOnly } from '../../security/readOnly';
+import { runPgReadOnly } from '../pgReadOnly';
 import { Database } from '../Database';
 import { logger } from '../../utils/logger';
 import { RedshiftSpecificOperations, RedshiftConnectionInfo } from './RedshiftSpecificOperations';
@@ -7,6 +9,88 @@ import { createRedshiftToolHandlers } from '../../handlers/redshift/handlers';
 import { registerDatabase } from '../DatabaseRegistry';
 import { DatabaseType } from '../types';
 import { getRedshiftConnections, RedshiftConnectionConfig } from '../../config/connectionString';
+
+/** One identifier part: a plain name, or a double-quoted name with embedded quotes doubled. */
+const REDSHIFT_IDENT_PART = '(?:[A-Za-z_][A-Za-z0-9_$]*|"(?:[^"]|"")+")';
+
+/** `name`, `schema.name` or `db.schema.name`, each part as {@link REDSHIFT_IDENT_PART}. */
+const REDSHIFT_IDENT = new RegExp(`^${REDSHIFT_IDENT_PART}(?:\\.${REDSHIFT_IDENT_PART}){0,2}$`);
+
+/**
+ * Checks a table or schema name before it is interpolated into SQL.
+ *
+ * @param value - The name as the caller gave it
+ * @param label - Argument name for the error message
+ * @returns The value, unchanged
+ * @throws {Error} If the value is not a plain or double-quoted identifier path
+ *
+ * @remarks
+ * These statements go through `pool.query(text)`, which pg sends with the simple
+ * query protocol, so anything after a `;` in `table_name` ran as another statement.
+ * The value is validated rather than rewritten: wrapping it in quotes would make
+ * names case-sensitive and change which table an existing call resolves to.
+ */
+export function assertRedshiftIdentifier(value: string, label: string): string {
+  if (!REDSHIFT_IDENT.test(value)) {
+    throw new Error(
+      `Invalid ${label}: '${value}'. Use a plain identifier (letters, digits, _ and $) or a double-quoted one, optionally schema-qualified.`,
+    );
+  }
+  return value;
+}
+
+/**
+ * Checks a value placed inside a single-quoted literal (S3 path, IAM role, region).
+ *
+ * @param value - The raw value
+ * @param label - Argument name for the error message
+ * @returns The value, unchanged
+ * @throws {Error} If the value contains a quote or backslash
+ *
+ * @remarks
+ * None of these values legitimately contains `'` or `\`, and refusing both keeps the
+ * literal closed whether or not the server treats backslash as an escape.
+ */
+export function assertRedshiftLiteral(value: string, label: string): string {
+  if (/['\\]/.test(value)) {
+    throw new Error(`Invalid ${label}: quotes and backslashes are not allowed.`);
+  }
+  return value;
+}
+
+/**
+ * Checks a COPY/UNLOAD delimiter: one character, or the tab escape `\t`.
+ *
+ * @param value - The delimiter as given
+ * @returns The value, unchanged
+ * @throws {Error} If it could close or escape the surrounding literal
+ */
+export function assertRedshiftDelimiter(value: string): string {
+  if (value === '\\t' || (value.length === 1 && value !== "'" && value !== '\\')) {
+    return value;
+  }
+  throw new Error("Invalid delimiter: use a single character (not ' or \\) or \\t for tab.");
+}
+
+/**
+ * Checks an option against the values the tool schema allows.
+ *
+ * @param value - The value as given
+ * @param allowed - Accepted values
+ * @param label - Argument name for the error message
+ * @returns The value, unchanged
+ * @throws {Error} If it is not one of `allowed`
+ *
+ * @remarks
+ * The MCP layer does not validate arguments against the tool's `inputSchema`, so an
+ * enum in the schema is a hint to the agent, not a guarantee.
+ */
+function assertOneOf<T extends string>(value: string, allowed: readonly T[], label: string): T {
+  if (!(allowed as readonly string[]).includes(value)) {
+    throw new Error(`Invalid ${label}: '${value}'. Expected one of ${allowed.join(', ')}.`);
+  }
+  return value as T;
+}
 
 /**
  * RedshiftOperations class provides comprehensive Amazon Redshift data warehouse
@@ -454,7 +538,7 @@ export class RedshiftOperations implements Database, RedshiftSpecificOperations 
    */
   async executeQuery(query: string, alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    const result = await pool.query(query);
+    const result = isReadOnly() ? await runPgReadOnly(pool, query) : await pool.query(query);
     return result.rows;
   }
 
@@ -536,6 +620,11 @@ export class RedshiftOperations implements Database, RedshiftSpecificOperations 
       throw new Error('No Redshift connection configured.');
     }
 
+    const config = this.configs.find((c) => c.alias === targetAlias);
+    if (!config) {
+      throw new Error(`Unknown Redshift alias: '${targetAlias}'`);
+    }
+
     // Close existing pool for this alias
     const existingPool = this.pools.get(targetAlias);
     if (existingPool) {
@@ -547,16 +636,18 @@ export class RedshiftOperations implements Database, RedshiftSpecificOperations 
       this.pools.delete(targetAlias);
     }
 
-    // Update config and reconnect
-    const config = this.configs.find((c) => c.alias === targetAlias);
-    if (!config) {
-      throw new Error(`Unknown Redshift alias: '${targetAlias}'`);
-    }
-
+    // Update config and reconnect. On failure, restore the previous database: the pool
+    // is recreated from this shared config, so a bad name left in place would break the
+    // alias until restart.
+    const previousDatabase = config.database;
     config.database = databaseName;
-
-    // Force reconnection by calling getPool
-    await this.getPool(targetAlias);
+    try {
+      await this.getPool(targetAlias);
+    } catch (error) {
+      config.database = previousDatabase;
+      this.pools.delete(targetAlias);
+      throw error;
+    }
 
     return `Successfully switched to database: ${databaseName}`;
   }
@@ -600,9 +691,12 @@ export class RedshiftOperations implements Database, RedshiftSpecificOperations 
    */
   async getSchema(tableName: string, schema: string = 'public', alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    const result = await pool.query(`
-      SELECT pg_catalog.pg_get_tabledef('${schema}.${tableName}'::regclass) AS create_statement
-    `);
+    // Bound, not interpolated: this tool is allowed in read-only mode, and pg's simple
+    // query protocol would run anything appended after a quote in table_name or schema.
+    const result = await pool.query(
+      'SELECT pg_catalog.pg_get_tabledef($1::regclass) AS create_statement',
+      [`${schema}.${tableName}`],
+    );
     return result.rows;
   }
 
@@ -646,7 +740,7 @@ export class RedshiftOperations implements Database, RedshiftSpecificOperations 
    */
   async createSchema(schemaName: string, alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    await pool.query(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`);
+    await pool.query(`CREATE SCHEMA IF NOT EXISTS "${schemaName.replace(/"/g, '""')}"`);
     return { success: true, message: `Schema '${schemaName}' created successfully` };
   }
 
@@ -666,7 +760,7 @@ export class RedshiftOperations implements Database, RedshiftSpecificOperations 
   async dropSchema(schemaName: string, cascade: boolean = false, alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
     const cascadeClause = cascade ? 'CASCADE' : 'RESTRICT';
-    await pool.query(`DROP SCHEMA IF EXISTS "${schemaName}" ${cascadeClause}`);
+    await pool.query(`DROP SCHEMA IF EXISTS "${schemaName.replace(/"/g, '""')}" ${cascadeClause}`);
     return { success: true, message: `Schema '${schemaName}' dropped successfully` };
   }
 
@@ -838,16 +932,23 @@ export class RedshiftOperations implements Database, RedshiftSpecificOperations 
     const pool = await this.getPool(alias);
 
     const copyOptions: string[] = [];
-    if (options?.format) copyOptions.push(options.format);
-    if (options?.delimiter) copyOptions.push(`DELIMITER '${options.delimiter}'`);
-    if (options?.ignoreHeader) copyOptions.push(`IGNOREHEADER ${options.ignoreHeader}`);
-    if (options?.region) copyOptions.push(`REGION '${options.region}'`);
+    if (options?.format) {
+      copyOptions.push(assertOneOf(options.format, ['CSV', 'JSON', 'PARQUET', 'ORC', 'AVRO'], 'format'));
+    }
+    if (options?.delimiter) copyOptions.push(`DELIMITER '${assertRedshiftDelimiter(options.delimiter)}'`);
+    if (options?.ignoreHeader) {
+      if (!Number.isInteger(options.ignoreHeader) || options.ignoreHeader < 0) {
+        throw new Error('Invalid ignore_header: must be a non-negative integer.');
+      }
+      copyOptions.push(`IGNOREHEADER ${options.ignoreHeader}`);
+    }
+    if (options?.region) copyOptions.push(`REGION '${assertRedshiftLiteral(options.region, 'region')}'`);
     if (options?.gzip) copyOptions.push('GZIP');
 
     const query = `
-      COPY ${tableName}
-      FROM '${s3Path}'
-      IAM_ROLE '${iamRole}'
+      COPY ${assertRedshiftIdentifier(tableName, 'table_name')}
+      FROM '${assertRedshiftLiteral(s3Path, 's3_path')}'
+      IAM_ROLE '${assertRedshiftLiteral(iamRole, 'iam_role')}'
       ${copyOptions.join(' ')}
     `;
 
@@ -891,16 +992,23 @@ export class RedshiftOperations implements Database, RedshiftSpecificOperations 
     const pool = await this.getPool(alias);
 
     const unloadOptions: string[] = [];
-    if (options?.format) unloadOptions.push(`FORMAT AS ${options.format}`);
-    if (options?.delimiter) unloadOptions.push(`DELIMITER '${options.delimiter}'`);
+    if (options?.format) {
+      unloadOptions.push(`FORMAT AS ${assertOneOf(options.format, ['CSV', 'JSON', 'PARQUET'], 'format')}`);
+    }
+    if (options?.delimiter) unloadOptions.push(`DELIMITER '${assertRedshiftDelimiter(options.delimiter)}'`);
+    // The query is embedded in a literal with quotes doubled. A backslash before a quote
+    // would re-escape it if the server treats backslash as an escape, so refuse it.
+    if (query.includes('\\')) {
+      throw new Error('Invalid query: backslashes are not allowed in an UNLOAD query.');
+    }
     if (options?.header) unloadOptions.push('HEADER');
     if (options?.parallel === false) unloadOptions.push('PARALLEL OFF');
     if (options?.gzip) unloadOptions.push('GZIP');
 
     const unloadQuery = `
       UNLOAD ('${query.replace(/'/g, "''")}')
-      TO '${s3Path}'
-      IAM_ROLE '${iamRole}'
+      TO '${assertRedshiftLiteral(s3Path, 's3_path')}'
+      IAM_ROLE '${assertRedshiftLiteral(iamRole, 'iam_role')}'
       ${unloadOptions.join(' ')}
     `;
 
@@ -936,7 +1044,7 @@ export class RedshiftOperations implements Database, RedshiftSpecificOperations 
     else if (options?.delete) vacuumType = 'DELETE ONLY';
     else if (options?.reindex) vacuumType = 'REINDEX';
 
-    const target = tableName || '';
+    const target = tableName ? assertRedshiftIdentifier(tableName, 'table_name') : '';
     await pool.query(`VACUUM ${vacuumType} ${target}`.trim());
     return {
       success: true,
@@ -959,7 +1067,9 @@ export class RedshiftOperations implements Database, RedshiftSpecificOperations 
    */
   async analyze(tableName?: string, schema: string = 'public', alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    const target = tableName ? `${schema}.${tableName}` : '';
+    const target = tableName
+      ? `${assertRedshiftIdentifier(schema, 'schema')}.${assertRedshiftIdentifier(tableName, 'table_name')}`
+      : '';
     await pool.query(`ANALYZE ${target}`.trim());
     return {
       success: true,
@@ -982,7 +1092,9 @@ export class RedshiftOperations implements Database, RedshiftSpecificOperations 
    */
   async truncateTable(tableName: string, schema: string = 'public', alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    await pool.query(`TRUNCATE TABLE ${schema}.${tableName}`);
+    await pool.query(
+      `TRUNCATE TABLE ${assertRedshiftIdentifier(schema, 'schema')}.${assertRedshiftIdentifier(tableName, 'table_name')}`,
+    );
     return { success: true, message: `Table ${schema}.${tableName} truncated` };
   }
 

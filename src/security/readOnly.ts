@@ -4,8 +4,9 @@
  * @remarks
  * When the `READ_ONLY` environment variable is set to `'true'` (intended for
  * production gateways), only side-effect-free read tools are exposed and
- * executable. The arbitrary-SQL tools (`*_execute_query`) stay available but are
- * restricted to SELECT-style statements via {@link isReadOnlySqlQuery}.
+ * executable. The arbitrary-SQL tools (`*_execute_query`, `*_explain_query`) stay
+ * available but are restricted to single read statements via {@link checkReadOnlySql},
+ * and each engine runs them inside a read-only transaction.
  *
  * This is a gateway-level guard that does NOT depend on database account
  * privileges — it protects connections whose credentials still allow writes.
@@ -33,7 +34,6 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
   'mysql_list_databases',
   'mysql_get_schema',
   'mysql_show_processlist',
-  'mysql_explain_query',
   'mysql_list_indexes',
   'mysql_table_stats',
   'mysql_show_status',
@@ -48,7 +48,6 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
   'postgresql_list_databases',
   'postgresql_get_schema',
   'postgresql_show_processlist',
-  'postgresql_explain_query',
   'postgresql_list_indexes',
   'postgresql_table_stats',
   'postgresql_show_status',
@@ -142,17 +141,37 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Arbitrary-SQL tools that accept a free-form `query`. In read-only mode they
- * stay available but each statement must pass {@link isReadOnlySqlQuery}.
+ * SQL dialect a statement is lexed as. Redshift speaks the PostgreSQL wire
+ * protocol and lexical rules, so it shares `'postgres'`.
+ */
+export type SqlDialect = 'mysql' | 'postgres';
+
+/** How a conditional-SQL tool's `query` argument is checked in read-only mode. */
+export interface ConditionalSqlTool {
+  readonly dialect: SqlDialect;
+  /**
+   * True for `*_explain_query`, whose handler prepends `EXPLAIN` to `query`. The
+   * inner query must then be a plain SELECT, so it cannot smuggle in an option
+   * such as `ANALYZE` that makes EXPLAIN execute the statement.
+   */
+  readonly explain: boolean;
+}
+
+/**
+ * Tools that take free-form SQL in `query`. In read-only mode they stay available,
+ * but each call must pass {@link checkReadOnlySql}, and the operations layer runs
+ * the statement inside a read-only transaction (see `runReadOnly` in each engine).
  *
  * @remarks
  * Batch variants (`*_execute_batch`) are intentionally excluded — they run
  * multiple statements and are fully blocked in read-only mode.
  */
-export const CONDITIONAL_SQL_TOOLS: ReadonlySet<string> = new Set([
-  'mysql_execute_query',
-  'postgresql_execute_query',
-  'redshift_execute_query',
+export const CONDITIONAL_SQL_TOOLS: ReadonlyMap<string, ConditionalSqlTool> = new Map([
+  ['mysql_execute_query', { dialect: 'mysql', explain: false }],
+  ['mysql_explain_query', { dialect: 'mysql', explain: true }],
+  ['postgresql_execute_query', { dialect: 'postgres', explain: false }],
+  ['postgresql_explain_query', { dialect: 'postgres', explain: true }],
+  ['redshift_execute_query', { dialect: 'postgres', explain: false }],
 ]);
 
 /**
@@ -174,39 +193,281 @@ export function isAllowedInReadOnly(toolName: string): boolean {
   return READ_TOOLS.has(toolName) || CONDITIONAL_SQL_TOOLS.has(toolName);
 }
 
+/** Statement types allowed in read-only mode, by their first keyword. */
+const READ_STATEMENTS: ReadonlySet<string> = new Set(['SELECT', 'SHOW', 'DESCRIBE', 'DESC', 'EXPLAIN']);
+
+/** Keywords that turn EXPLAIN into "run the statement and time it". PostgreSQL accepts both spellings. */
+const EXPLAIN_EXECUTES: ReadonlySet<string> = new Set(['ANALYZE', 'ANALYSE']);
+
 /**
- * Validates that a free-form SQL string is a read-only (SELECT-style) statement.
+ * Splits a statement into the keywords and identifiers that sit outside string
+ * literals, quoted identifiers and comments.
+ *
+ * @param sql - The statement to scan
+ * @param dialect - Which engine's lexical rules to follow
+ * @returns The upper-cased bare words in order, or the reason the statement is rejected
  *
  * @remarks
- * Conservative first-line check: strips comments, rejects multi-statement input
- * (a `;` separating statements) and `EXPLAIN ANALYZE` (which executes the inner
- * statement), then requires the leading keyword to be one of
- * SELECT / SHOW / DESCRIBE / DESC / EXPLAIN. CTE (`WITH`) is intentionally not
- * allowed because it can wrap a writing statement.
+ * This replaces regex comment stripping, which did not know about string literals:
+ * `SELECT '--'; DELETE FROM t` lost everything after `--`, `;` included, and passed.
+ *
+ * It fails closed wherever the scanner and the server could disagree about where a
+ * literal or comment ends, because that disagreement is exactly how text gets hidden
+ * from the check:
+ * - A backslash inside a quoted literal is rejected. Whether it escapes the next
+ *   character depends on server settings (`NO_BACKSLASH_ESCAPES` on MySQL,
+ *   `standard_conforming_strings` on PostgreSQL) that this process cannot see.
+ * - Unterminated literals and comments are rejected.
+ * - MySQL executable comments (`/*! ... *\/`, MariaDB `/*M! ... *\/`) are rejected:
+ *   MySQL runs their contents, so they are not comments at all.
+ * - `;` followed by anything other than whitespace or comments is rejected.
+ *
+ * Dialect differences that matter: MySQL treats `#` as a line comment and `--` as one
+ * only when followed by whitespace, does not nest block comments, and quotes
+ * identifiers with backticks. PostgreSQL nests block comments and has dollar-quoted
+ * strings (`$tag$ ... $tag$`).
+ */
+export function scanSqlWords(sql: string, dialect: SqlDialect): { words: string[] } | { reject: string } {
+  const words: string[] = [];
+  const n = sql.length;
+  let ended = false; // saw a `;` — only whitespace and comments may follow
+  let i = 0;
+
+  const isSpace = (ch: string | undefined): boolean => ch !== undefined && ch.charCodeAt(0) <= 32;
+  const isWordStart = (ch: string): boolean => /[A-Za-z_]/.test(ch) || ch.charCodeAt(0) >= 0x80;
+  const isWordPart = (ch: string): boolean => /[A-Za-z0-9_$]/.test(ch) || ch.charCodeAt(0) >= 0x80;
+  const skipLine = (from: number): number => {
+    const nl = sql.indexOf('\n', from);
+    return nl === -1 ? n : nl + 1;
+  };
+
+  while (i < n) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    if (isSpace(ch)) {
+      i++;
+      continue;
+    }
+
+    // Line comments
+    if (ch === '-' && next === '-') {
+      if (dialect === 'postgres' || i + 2 >= n || isSpace(sql[i + 2])) {
+        i = skipLine(i + 2);
+        continue;
+      }
+      // MySQL: `--x` is two minus operators, not a comment — fall through as punctuation.
+    } else if (ch === '#' && dialect === 'mysql') {
+      i = skipLine(i + 1);
+      continue;
+    }
+
+    // Block comments
+    if (ch === '/' && next === '*') {
+      if (dialect === 'mysql') {
+        if (sql[i + 2] === '!' || (sql[i + 2] === 'M' && sql[i + 3] === '!')) {
+          return { reject: 'MySQL executable comments (/*! ... */) are not allowed' };
+        }
+        const close = sql.indexOf('*/', i + 2);
+        if (close === -1) return { reject: 'unterminated comment' };
+        i = close + 2;
+      } else {
+        let depth = 1;
+        let j = i + 2;
+        while (j < n && depth > 0) {
+          if (sql[j] === '/' && sql[j + 1] === '*') {
+            depth++;
+            j += 2;
+          } else if (sql[j] === '*' && sql[j + 1] === '/') {
+            depth--;
+            j += 2;
+          } else {
+            j++;
+          }
+        }
+        if (depth > 0) return { reject: 'unterminated comment' };
+        i = j;
+      }
+      continue;
+    }
+
+    // Everything below is a token, which may not follow a statement terminator.
+    if (ended) {
+      return { reject: 'multiple statements are not allowed' };
+    }
+
+    if (ch === ';') {
+      ended = true;
+      i++;
+      continue;
+    }
+
+    // Quoted literals and identifiers: '...', "...", and `...` on MySQL. A doubled quote escapes itself.
+    if (ch === "'" || ch === '"' || (ch === '`' && dialect === 'mysql')) {
+      let j = i + 1;
+      for (;;) {
+        if (j >= n) return { reject: 'unterminated quoted string' };
+        if (sql[j] === '\\') {
+          return {
+            reject:
+              'backslashes inside quoted strings are not allowed (use another escape character, e.g. LIKE \'a!_b\' ESCAPE \'!\')',
+          };
+        }
+        if (sql[j] === ch) {
+          if (sql[j + 1] === ch) {
+            j += 2;
+            continue;
+          }
+          break;
+        }
+        j++;
+      }
+      i = j + 1;
+      continue;
+    }
+
+    // PostgreSQL dollar-quoted strings: $$...$$ or $tag$...$tag$. A bare $1 is a parameter.
+    if (ch === '$' && dialect === 'postgres') {
+      const open = /^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(i));
+      if (open) {
+        const close = sql.indexOf(open[0], i + open[0].length);
+        if (close === -1) return { reject: 'unterminated dollar-quoted string' };
+        i = close + open[0].length;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    if (isWordStart(ch)) {
+      let j = i + 1;
+      while (j < n && isWordPart(sql[j])) j++;
+      words.push(sql.slice(i, j).toUpperCase());
+      i = j;
+      continue;
+    }
+
+    // Numbers: digits, one fraction, one exponent — and nothing else. Letters right
+    // after a number are left for the word branch on the next pass, because MySQL
+    // splits `1.0INTO` into `1.0` and `INTO`; swallowing them hid the keyword from
+    // the check (`SELECT 1.0INTO OUTFILE ...`).
+    if (/[0-9]/.test(ch) || (ch === '.' && /[0-9]/.test(next ?? ''))) {
+      const num = /^(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?/.exec(sql.slice(i));
+      i += num ? num[0].length : 1;
+      continue;
+    }
+
+    // Operators, parentheses, commas.
+    i++;
+  }
+
+  return { words };
+}
+
+/**
+ * Checks that a free-form SQL string is a single read-only statement.
  *
  * @param sql - The SQL string to inspect
- * @returns True if the statement is a read-only query, false otherwise
+ * @param dialect - Which engine's lexical rules to follow
+ * @returns `null` if the statement is allowed, otherwise the reason it is rejected
+ *
+ * @remarks
+ * A first-line check on top of the read-only transaction each engine runs the
+ * statement in. It catches what that transaction does not: MySQL
+ * `SELECT ... INTO OUTFILE` writes a file, not a table, and DDL hidden in a MySQL
+ * executable comment would commit the transaction implicitly before running.
+ *
+ * Rules, applied to the words outside literals and comments (see {@link scanSqlWords}):
+ * - The first keyword is SELECT, SHOW, DESCRIBE, DESC or EXPLAIN. CTEs (`WITH`) are
+ *   not allowed because PostgreSQL lets a CTE wrap a writing statement.
+ * - `INTO` does not appear: `SELECT ... INTO OUTFILE/DUMPFILE` writes files on MySQL,
+ *   and `SELECT ... INTO new_table` creates a table on PostgreSQL and Redshift.
+ * - An EXPLAIN/DESCRIBE statement does not contain `ANALYZE`/`ANALYSE`, which
+ *   executes the explained statement — including `EXPLAIN (ANALYZE) DELETE ...`.
+ *
+ * Function calls with side effects (`pg_terminate_backend`, a stored function that
+ * writes) cannot be recognized lexically. The read-only transaction stops the ones
+ * that write data; a least-privilege database account is the only full defense.
  */
-export function isReadOnlySqlQuery(sql: string): boolean {
-  const stripped = sql
-    .replace(/\/\*[\s\S]*?\*\//g, ' ') // block comments
-    .replace(/--[^\n]*/g, ' ') // line comments
-    .trim()
-    .replace(/;\s*$/, ''); // drop a single trailing semicolon
+export function checkReadOnlySql(sql: string, dialect: SqlDialect): string | null {
+  const scanned = scanSqlWords(sql, dialect);
+  if ('reject' in scanned) {
+    return scanned.reject;
+  }
+  const { words } = scanned;
+  if (words.length === 0) {
+    return 'empty statement';
+  }
+  const first = words[0];
+  if (!READ_STATEMENTS.has(first)) {
+    return `only SELECT, SHOW, DESCRIBE and EXPLAIN statements are allowed (got ${first})`;
+  }
+  if (words.includes('INTO')) {
+    return 'INTO is not allowed (SELECT ... INTO writes a file or creates a table)';
+  }
+  if ((first === 'EXPLAIN' || first === 'DESCRIBE' || first === 'DESC') && words.some((w) => EXPLAIN_EXECUTES.has(w))) {
+    return 'EXPLAIN ANALYZE is not allowed (it executes the statement)';
+  }
+  return null;
+}
 
-  if (stripped.length === 0) {
-    return false;
-  }
-  if (stripped.includes(';')) {
-    return false; // multi-statement
-  }
-  if (/^explain\s+analyze\b/i.test(stripped)) {
-    return false; // EXPLAIN ANALYZE executes the statement
-  }
+/**
+ * Whether a free-form SQL string is a single read-only statement.
+ *
+ * @param sql - The SQL string to inspect
+ * @param dialect - Which engine's lexical rules to follow
+ * @returns True if {@link checkReadOnlySql} allows it
+ */
+export function isReadOnlySqlQuery(sql: string, dialect: SqlDialect): boolean {
+  return checkReadOnlySql(sql, dialect) === null;
+}
 
-  const firstWord = stripped.match(/^[a-zA-Z]+/)?.[0]?.toUpperCase();
-  const allowed = new Set(['SELECT', 'SHOW', 'DESCRIBE', 'DESC', 'EXPLAIN']);
-  return firstWord ? allowed.has(firstWord) : false;
+/**
+ * MongoDB operators refused anywhere in a read tool's arguments in read-only mode.
+ *
+ * @remarks
+ * `mongodb_aggregate` is a read tool, but a pipeline ending in `$out` or `$merge`
+ * writes — it replaces or merges into another collection, in any database. `$where`,
+ * `$function` and `$accumulator` run server-side JavaScript, which in a filter or
+ * pipeline lets one call pin a CPU indefinitely (`while(true){}`).
+ */
+const MONGODB_READ_ONLY_FORBIDDEN: ReadonlySet<string> = new Set([
+  '$out',
+  '$merge',
+  '$where',
+  '$function',
+  '$accumulator',
+]);
+
+/** Deeper than any real filter or pipeline; past this the arguments are refused rather than walked. */
+const MAX_ARGUMENT_DEPTH = 64;
+
+/**
+ * Finds a forbidden MongoDB operator anywhere in a tool's arguments.
+ *
+ * @param value - The arguments, or a value nested inside them
+ * @param depth - Current nesting depth
+ * @returns The first forbidden key found, or undefined
+ */
+function findForbiddenMongoKey(value: unknown, depth = 0): string | undefined {
+  if (depth > MAX_ARGUMENT_DEPTH) {
+    return 'arguments nested too deeply';
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findForbiddenMongoKey(item, depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  }
+  if (value !== null && typeof value === 'object') {
+    for (const [key, item] of Object.entries(value)) {
+      if (MONGODB_READ_ONLY_FORBIDDEN.has(key)) return key;
+      const found = findForbiddenMongoKey(item, depth + 1);
+      if (found) return found;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -223,12 +484,19 @@ export function assertReadOnlyAllowed(toolName: string, args: ToolArguments): vo
     return;
   }
 
-  if (CONDITIONAL_SQL_TOOLS.has(toolName)) {
+  const sqlTool = CONDITIONAL_SQL_TOOLS.get(toolName);
+  if (sqlTool) {
     const sql = typeof args.query === 'string' ? args.query : '';
-    if (!isReadOnlySqlQuery(sql)) {
+    let reason = checkReadOnlySql(sql, sqlTool.dialect);
+    if (!reason && sqlTool.explain) {
+      const scanned = scanSqlWords(sql, sqlTool.dialect);
+      if ('words' in scanned && scanned.words[0] !== 'SELECT') {
+        reason = 'the query to explain must be a SELECT statement';
+      }
+    }
+    if (reason) {
       throw new Error(
-        `Read-only mode: only SELECT-style queries are allowed for '${toolName}'. ` +
-          `Blocked statement: ${sql.slice(0, 100)}`,
+        `Read-only mode: '${toolName}' blocked — ${reason}. ` + `Statement: ${sql.slice(0, 100)}`,
       );
     }
     return;
@@ -236,5 +504,14 @@ export function assertReadOnlyAllowed(toolName: string, args: ToolArguments): vo
 
   if (!READ_TOOLS.has(toolName)) {
     throw new Error(`Read-only mode: tool '${toolName}' is disabled (write operation).`);
+  }
+
+  if (toolName.startsWith('mongodb_')) {
+    const forbidden = findForbiddenMongoKey(args);
+    if (forbidden) {
+      throw new Error(
+        `Read-only mode: '${toolName}' blocked — ${forbidden} is not allowed ($out/$merge write, $where/$function/$accumulator run server-side JavaScript).`,
+      );
+    }
   }
 }

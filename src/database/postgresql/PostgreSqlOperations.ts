@@ -1,4 +1,6 @@
 import { Pool, PoolConfig } from 'pg';
+import { isReadOnly } from '../../security/readOnly';
+import { runPgReadOnly } from '../pgReadOnly';
 import { Database } from '../Database';
 import { logger } from '../../utils/logger';
 import { RdbOperations } from '../mysql/RdbOperations';
@@ -331,7 +333,7 @@ export class PostgreSqlOperations implements Database, RdbOperations {
    */
   async executeQuery(query: string, alias?: string, limit?: number): Promise<unknown> {
     const pool = await this.getPool(alias);
-    const result = await pool.query(query);
+    const result = isReadOnly() ? await runPgReadOnly(pool, query) : await pool.query(query);
 
     // Apply result limit if specified
     if (limit && result.rows.length > limit) {
@@ -413,21 +415,15 @@ export class PostgreSqlOperations implements Database, RdbOperations {
       throw new Error(`Unknown PostgreSQL alias: '${targetAlias}'`);
     }
 
-    // Close existing pool
-    const existingPool = this.pools.get(targetAlias);
-    if (existingPool) {
-      await existingPool.end();
-    }
-
-    // Update config and create new pool
-    config.database = databaseName;
-
+    // Connect to the new database before touching anything. The pool is recreated from
+    // this shared config, so updating it first and then failing (a misspelled name)
+    // would break the alias until restart.
     const poolConfig: PoolConfig = {
       host: config.host,
       port: config.port,
       user: config.user,
       password: config.password,
-      database: config.database,
+      database: databaseName,
       ssl: config.ssl,
       max: config.connectionLimit || 10,
       idleTimeoutMillis: config.idleTimeout || 300000,
@@ -435,11 +431,21 @@ export class PostgreSqlOperations implements Database, RdbOperations {
     };
 
     const newPool = new Pool(poolConfig);
-    const client = await newPool.connect();
-    await client.query('SELECT 1');
-    client.release();
+    try {
+      const client = await newPool.connect();
+      await client.query('SELECT 1');
+      client.release();
+    } catch (error) {
+      await newPool.end().catch(() => undefined);
+      throw error;
+    }
 
+    const existingPool = this.pools.get(targetAlias);
+    config.database = databaseName;
     this.pools.set(targetAlias, newPool);
+    if (existingPool) {
+      await existingPool.end().catch(() => undefined);
+    }
     return `Successfully switched to database: ${databaseName}`;
   }
 
@@ -543,7 +549,8 @@ export class PostgreSqlOperations implements Database, RdbOperations {
    */
   async explainQuery(query: string, alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    const result = await pool.query(`EXPLAIN (FORMAT JSON) ${query}`);
+    const sql = `EXPLAIN (FORMAT JSON) ${query}`;
+    const result = isReadOnly() ? await runPgReadOnly(pool, sql) : await pool.query(sql);
     return result.rows;
   }
 

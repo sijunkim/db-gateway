@@ -1,4 +1,5 @@
 import { createPool, Pool, PoolOptions } from 'mysql2/promise';
+import { isReadOnly } from '../../security/readOnly';
 import { Database } from '../Database';
 import { logger } from '../../utils/logger';
 import { RdbOperations } from './RdbOperations';
@@ -7,6 +8,36 @@ import { createMySqlToolHandlers } from '../../handlers/mysql/handlers';
 import { registerDatabase } from '../DatabaseRegistry';
 import { DatabaseType } from '../types';
 import { getMySqlConnections, MySqlConnectionConfig } from '../../config';
+
+/**
+ * Quotes a MySQL identifier (table or database name) for interpolation.
+ *
+ * @param name - The identifier as the caller gave it
+ * @returns The identifier wrapped in backticks, with embedded backticks doubled
+ *
+ * @remarks
+ * Identifiers cannot be bound as `?` parameters, so they are interpolated. Without
+ * doubling, a backtick in `table_name` closes the quote and the rest becomes SQL —
+ * e.g. `SHOW INDEX FROM \`t\` WHERE <subquery>` from a read-only tool.
+ */
+export function quoteMySqlIdentifier(name: string): string {
+  return `\`${name.replace(/`/g, '``')}\``;
+}
+
+/**
+ * Quotes a value as a MySQL string literal, for the few statements that do not
+ * accept `?` placeholders (`SHOW STATUS LIKE ...`, `SHOW VARIABLES LIKE ...`).
+ *
+ * @param value - The raw value
+ * @returns A single-quoted literal that cannot be closed from inside
+ *
+ * @remarks
+ * Escapes backslashes as well as quotes, so the literal stays closed whether or not
+ * the server runs with `NO_BACKSLASH_ESCAPES`.
+ */
+function quoteMySqlString(value: string): string {
+  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "''")}'`;
+}
 
 /**
  * MySQL database operations implementation.
@@ -331,7 +362,7 @@ export class MySqlOperations implements Database, RdbOperations {
    */
   async executeQuery(query: string, alias?: string, limit?: number): Promise<unknown> {
     const pool = await this.getPool(alias);
-    const [rows] = await pool.execute(query);
+    const rows = isReadOnly() ? await this.runReadOnly(pool, query) : (await pool.execute(query))[0];
 
     // Apply result limit if specified
     if (limit && Array.isArray(rows) && rows.length > limit) {
@@ -370,7 +401,7 @@ export class MySqlOperations implements Database, RdbOperations {
    */
   async describeTable(tableName: string, alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    const [rows] = await pool.execute(`DESCRIBE \`${tableName}\``);
+    const [rows] = await pool.execute(`DESCRIBE ${quoteMySqlIdentifier(tableName)}`);
     return rows;
   }
 
@@ -384,7 +415,7 @@ export class MySqlOperations implements Database, RdbOperations {
    */
   async useDatabase(databaseName: string, alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    await pool.query(`USE \`${databaseName}\``);
+    await pool.query(`USE ${quoteMySqlIdentifier(databaseName)}`);
     return `Successfully switched to database: ${databaseName}`;
   }
 
@@ -411,7 +442,7 @@ export class MySqlOperations implements Database, RdbOperations {
    */
   async getSchema(tableName: string, alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    const [rows] = await pool.execute(`SHOW CREATE TABLE \`${tableName}\``);
+    const [rows] = await pool.execute(`SHOW CREATE TABLE ${quoteMySqlIdentifier(tableName)}`);
     return rows;
   }
 
@@ -440,8 +471,47 @@ export class MySqlOperations implements Database, RdbOperations {
    */
   async explainQuery(query: string, alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    const [rows] = await pool.execute(`EXPLAIN ${query}`);
-    return rows;
+    const sql = `EXPLAIN ${query}`;
+    return isReadOnly() ? this.runReadOnly(pool, sql) : (await pool.execute(sql))[0];
+  }
+
+  /**
+   * Runs one statement inside a read-only transaction on a dedicated connection.
+   *
+   * @param pool - Pool to borrow the connection from
+   * @param sql - The statement, already checked by `checkReadOnlySql`
+   * @returns The statement's rows
+   *
+   * @remarks
+   * Used for free-form SQL in read-only mode. The lexical check cannot see what a
+   * function call does, so `SELECT f()` with a stored function that writes would pass
+   * it; inside `START TRANSACTION READ ONLY` the write fails instead.
+   *
+   * The transaction and the statement must share one connection — two `pool` calls
+   * may land on different connections and leave the statement unprotected. The
+   * statement goes through `execute` (a prepared statement), which MySQL limits to a
+   * single statement. The transaction is always rolled back; if that fails, the
+   * connection is destroyed rather than returned to the pool mid-transaction.
+   */
+  private async runReadOnly(pool: Pool, sql: string): Promise<unknown> {
+    const conn = await pool.getConnection();
+    let reusable = true;
+    try {
+      await conn.query('START TRANSACTION READ ONLY');
+      const [rows] = await conn.execute(sql);
+      return rows;
+    } finally {
+      try {
+        await conn.query('ROLLBACK');
+      } catch {
+        reusable = false;
+      }
+      if (reusable) {
+        conn.release();
+      } else {
+        conn.destroy();
+      }
+    }
   }
 
   /**
@@ -454,7 +524,7 @@ export class MySqlOperations implements Database, RdbOperations {
    */
   async listIndexes(tableName: string, alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    const [rows] = await pool.execute(`SHOW INDEX FROM \`${tableName}\``);
+    const [rows] = await pool.execute(`SHOW INDEX FROM ${quoteMySqlIdentifier(tableName)}`);
     return rows;
   }
 
@@ -481,11 +551,13 @@ export class MySqlOperations implements Database, RdbOperations {
       FROM information_schema.TABLES
       WHERE TABLE_SCHEMA = DATABASE()
     `;
+    const params: string[] = [];
     if (tableName) {
-      query += ` AND TABLE_NAME = '${tableName}'`;
+      query += ' AND TABLE_NAME = ?';
+      params.push(tableName);
     }
     query += ' ORDER BY total_size_mb DESC';
-    const [rows] = await pool.execute(query);
+    const [rows] = await pool.execute(query, params);
     return rows;
   }
 
@@ -499,7 +571,7 @@ export class MySqlOperations implements Database, RdbOperations {
    */
   async showStatus(pattern?: string, alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    const query = pattern ? `SHOW STATUS LIKE '${pattern}'` : 'SHOW STATUS';
+    const query = pattern ? `SHOW STATUS LIKE ${quoteMySqlString(pattern)}` : 'SHOW STATUS';
     const [rows] = await pool.execute(query);
     return rows;
   }
@@ -514,7 +586,7 @@ export class MySqlOperations implements Database, RdbOperations {
    */
   async showVariables(pattern?: string, alias?: string): Promise<unknown> {
     const pool = await this.getPool(alias);
-    const query = pattern ? `SHOW VARIABLES LIKE '${pattern}'` : 'SHOW VARIABLES';
+    const query = pattern ? `SHOW VARIABLES LIKE ${quoteMySqlString(pattern)}` : 'SHOW VARIABLES';
     const [rows] = await pool.execute(query);
     return rows;
   }
@@ -667,7 +739,7 @@ export class MySqlOperations implements Database, RdbOperations {
 
     const schemas: Array<{ table_name: string; create_statement: string | undefined }> = [];
     for (const table of tables as TableRow[]) {
-      const [createTable] = await pool.execute(`SHOW CREATE TABLE \`${table.table_name}\``);
+      const [createTable] = await pool.execute(`SHOW CREATE TABLE ${quoteMySqlIdentifier(table.table_name)}`);
       const createTableRows = createTable as Array<{ 'Create Table'?: string }>;
       schemas.push({
         table_name: table.table_name,
