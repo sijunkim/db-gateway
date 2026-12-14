@@ -94,12 +94,6 @@ function createMcpServer(connections: DatabaseConnectionMap): Server {
 
   const toolHandlers = createToolHandlers(connections);
 
-  if (isReadOnly()) {
-    logger.log(
-      'READ_ONLY mode enabled: write tools are hidden and *_execute_query is restricted to SELECT-style statements',
-    );
-  }
-
   mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
     logger.log('Tools list requested');
     const tools = isReadOnly()
@@ -179,7 +173,7 @@ async function startStdioServer(
  * Runs an Express HTTP server with SSE endpoints - suitable for network clients.
  */
 async function startSseServer(
-  mcpServer: Server,
+  createServer: () => Server,
   connections: DatabaseConnectionMap,
 ): Promise<void> {
   const app = express();
@@ -275,6 +269,11 @@ async function startSseServer(
       transports.delete(sessionId);
     };
 
+    // One Server per session. A Server holds a single transport: sharing one across
+    // sessions either routes a response to whichever client connected last (SDK
+    // < 1.26, GHSA-345p-7cg4-v4c7) or refuses every client after the first
+    // ("Already connected"). The database connections and pools stay shared.
+    const mcpServer = createServer();
     // Start the heartbeat only after SSEServerTransport.start() has set the headers
     await mcpServer.connect(transport);
     startHeartbeat(sessionId, res);
@@ -350,12 +349,17 @@ async function main(): Promise<void> {
   logger.log(`Starting DB Gateway MCP Server (transport: ${TRANSPORT_MODE})...`);
 
   const connections = await initDatabaseConnections();
-  const mcpServer = createMcpServer(connections);
+
+  if (isReadOnly()) {
+    logger.log(
+      'READ_ONLY mode enabled: write tools are hidden and *_execute_query/*_explain_query run single read statements in a read-only transaction',
+    );
+  }
 
   if (TRANSPORT_MODE === 'sse') {
-    await startSseServer(mcpServer, connections);
+    await startSseServer(() => createMcpServer(connections), connections);
   } else if (TRANSPORT_MODE === 'stdio') {
-    await startStdioServer(mcpServer, connections);
+    await startStdioServer(createMcpServer(connections), connections);
   } else {
     logger.error(`Unknown transport mode: ${TRANSPORT_MODE}. Use 'stdio' or 'sse'.`);
     process.exit(1);
