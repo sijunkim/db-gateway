@@ -1,5 +1,5 @@
 import { Tool } from '../types';
-import { registerTools } from '../ToolRegistry';
+import { registerTools, withConnectionAlias } from '../ToolRegistry';
 import { DatabaseType } from '../../database/types';
 
 /**
@@ -29,7 +29,8 @@ import { DatabaseType } from '../../database/types';
  * });
  * ```
  */
-export const kafkaToolDefinitions: readonly Tool[] = [
+export const kafkaToolDefinitions: readonly Tool[] = withConnectionAlias(
+  [
   // Topic Operations
   {
     name: 'kafka_list_topics',
@@ -403,7 +404,17 @@ export const kafkaToolDefinitions: readonly Tool[] = [
       required: ['topic_name', 'value'],
     },
   },
-];
+  {
+    name: 'kafka_list_connections',
+    description: 'List all configured Kafka connections with their status (connected/disconnected)',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  ],
+  'Kafka connection alias (optional, uses default if omitted)',
+);
 
 /**
  * Register Kafka tools with the tool registry.

@@ -1,5 +1,5 @@
 import { Tool } from '../types';
-import { registerTools } from '../ToolRegistry';
+import { registerTools, withConnectionAlias } from '../ToolRegistry';
 import { DatabaseType } from '../../database/types';
 
 /**
@@ -28,7 +28,8 @@ import { DatabaseType } from '../../database/types';
  * });
  * ```
  */
-export const elasticsearchToolDefinitions: readonly Tool[] = [
+export const elasticsearchToolDefinitions: readonly Tool[] = withConnectionAlias(
+  [
   // Cluster Operations
   {
     name: 'elasticsearch_get_cluster_health',
@@ -293,7 +294,17 @@ export const elasticsearchToolDefinitions: readonly Tool[] = [
       required: ['index_name', 'alias_name'],
     },
   },
-];
+  {
+    name: 'elasticsearch_list_connections',
+    description: 'List all configured Elasticsearch connections with their status (connected/disconnected)',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  ],
+  'Elasticsearch connection alias — which configured cluster to talk to (optional, uses default if omitted). This is not an index alias; those are named alias_name.',
+);
 
 /**
  * Register ElasticSearch tools with the tool registry.

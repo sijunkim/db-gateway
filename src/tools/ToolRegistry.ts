@@ -237,3 +237,52 @@ export const toolRegistry = ToolRegistry.getInstance();
 export function registerTools(dbType: DatabaseType | string, tools: readonly Tool[]): void {
   toolRegistry.register(dbType, tools);
 }
+
+/**
+ * Adds the connection `alias` parameter to every tool in a set.
+ *
+ * @param tools - Tool definitions to augment
+ * @param connectionAliasDescription - Description shown to the agent for the `alias` parameter
+ * @returns The same tools, each with `alias` declared first in its input schema
+ *
+ * @remarks
+ * Handlers read the connection alias with `getAlias(args)` regardless of whether the
+ * tool declared it, so an engine whose schemas omit `alias` silently serves every call
+ * from the default connection — the agent has no way to name the instance it wants.
+ * Declaring it per tool is the same three lines repeated dozens of times per engine and
+ * is easy to miss on a new tool, so it is applied once at registration instead.
+ *
+ * Tools that already declare `alias` are returned untouched, which keeps this safe to
+ * apply to an engine that declares it by hand. `*_list_connections` is skipped as well:
+ * it enumerates every configured connection, so naming one is meaningless, and its
+ * handler takes no arguments — declaring `alias` there would be a parameter the agent
+ * can pass and the server silently ignores.
+ *
+ * @example
+ * ```typescript
+ * export const kafkaToolDefinitions: readonly Tool[] = withConnectionAlias(
+ *   [ ...tool definitions... ],
+ *   'Kafka connection alias (optional, uses default if omitted)',
+ * );
+ * ```
+ */
+export function withConnectionAlias(
+  tools: readonly Tool[],
+  connectionAliasDescription: string,
+): readonly Tool[] {
+  return tools.map((tool) => {
+    if ('alias' in tool.inputSchema.properties || tool.name.endsWith('_list_connections')) {
+      return tool;
+    }
+    return {
+      ...tool,
+      inputSchema: {
+        ...tool.inputSchema,
+        properties: {
+          alias: { type: 'string', description: connectionAliasDescription },
+          ...tool.inputSchema.properties,
+        },
+      },
+    };
+  });
+}

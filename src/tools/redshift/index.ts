@@ -1,5 +1,5 @@
 import { Tool } from '../types';
-import { registerTools } from '../ToolRegistry';
+import { registerTools, withConnectionAlias } from '../ToolRegistry';
 import { DatabaseType } from '../../database/types';
 
 /**
@@ -32,7 +32,8 @@ import { DatabaseType } from '../../database/types';
  * });
  * ```
  */
-export const redshiftToolDefinitions: readonly Tool[] = [
+export const redshiftToolDefinitions: readonly Tool[] = withConnectionAlias(
+  [
   // ==================== Basic SQL Operations ====================
   {
     name: 'redshift_execute_query',
@@ -373,7 +374,17 @@ export const redshiftToolDefinitions: readonly Tool[] = [
     description: 'Get current WLM queue state (queued, executing queries)',
     inputSchema: { type: 'object', properties: {} },
   },
-];
+  {
+    name: 'redshift_list_connections',
+    description: 'List all configured Redshift connections with their status (connected/disconnected)',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+  },
+  ],
+  'Redshift connection alias (optional, uses default if omitted)',
+);
 
 /**
  * Register Redshift tools with the tool registry.

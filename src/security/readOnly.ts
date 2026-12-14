@@ -79,6 +79,7 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
   'redshift_get_user_groups',
   'redshift_get_wlm_config',
   'redshift_get_wlm_queue_state',
+  'redshift_list_connections',
   // Redis
   'redis_get',
   'redis_hget',
@@ -103,6 +104,7 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
   'kafka_list_consumer_groups',
   'kafka_describe_consumer_group',
   'kafka_get_consumer_group_offsets',
+  'kafka_list_connections',
   'kafka_get_cluster_info',
   'kafka_get_messages',
   'kafka_get_latest_messages',
@@ -121,6 +123,7 @@ export const READ_TOOLS: ReadonlySet<string> = new Set([
   'elasticsearch_count',
   'elasticsearch_aggregate',
   'elasticsearch_list_aliases',
+  'elasticsearch_list_connections',
   // MongoDB
   'mongodb_list_databases',
   'mongodb_list_collections',
